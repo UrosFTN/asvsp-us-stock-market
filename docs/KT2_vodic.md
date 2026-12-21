@@ -87,7 +87,8 @@ Kako se memorija štedi:
 4. **petlja**: Alpaca šalje JSON niz događaja. Svaki događaj ide u svoju temu po polju `T` (`ROUTING` u `producer_prices.py`). Ključ poruke je ticker, pa svi događaji jedne akcije idu u istu particiju i zadržavaju redosled.
 5. **zaglavlja**: `source=live` (replayer će slati `source=replay`) i `received_at` (vreme prijema, za merenje kašnjenja).
 6. **ponovno povezivanje**: čeka 1, 2, 4… do 60 s. Kod greške 406 (konekcija je zauzeta) čeka 60 s i piše jasnu poruku.
-7. **statistika**: svakih 60 s u log upisuje koliko je poruka poslato po temi.
+7. **statistika**: svakih 60 s u log upisuje koliko je poruka Kafka potvrdila po temi.
+8. **nadzor Kafke**: ako poruke čekaju, a Kafka 120 s ne potvrdi nijednu, producer se gasi sa greškom i Docker ga ponovo pokreće (`restart: unless-stopped`) sa novim Kafka klijentom. Razlog: posle kratkog zastoja Kafke stari klijent se nije sam oporavio.
 
 Sadržaj događaja se ne menja: producer samo raspoređuje poruke.
 

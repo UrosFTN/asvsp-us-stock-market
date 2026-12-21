@@ -10,6 +10,7 @@ import logging
 import os
 import signal
 import sys
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Callable
@@ -26,6 +27,8 @@ CONNECTION_LIMIT_CODE = 406
 CONNECTION_LIMIT_WAIT_SECONDS = 60
 MAX_BACKOFF_SECONDS = 60
 STATS_INTERVAL_SECONDS = 60
+# How often the Kafka watchdog looks for progress.
+KAFKA_CHECK_SECONDS = 5
 
 
 def setup_logging(name: str) -> logging.Logger:
@@ -68,6 +71,10 @@ class FatalStreamError(AlpacaStreamError):
     """An Alpaca error that retrying cannot fix."""
 
 
+class KafkaStalledError(RuntimeError):
+    """Messages are waiting, but Kafka has confirmed none of them for too long."""
+
+
 class AlpacaKafkaProducer:
     """Keeps one Alpaca WebSocket connection open and forwards its events to Kafka.
 
@@ -96,15 +103,47 @@ class AlpacaKafkaProducer:
             "linger.ms": 50,             # small batches: fewer requests, still well under 1 s
             "compression.type": "lz4",
         })
+        # After a broker stall the Kafka client may never recover on its own. If nothing is
+        # delivered for this long, the process exits and Docker starts it with a new client.
+        # 120 s leaves enough time for a normal Kafka restart.
+        self.stall_seconds = float(os.getenv("KAFKA_STALL_SECONDS", "120"))
+        self.last_progress = time.monotonic()
+        self.failed_in_a_row = 0
         self.stats: Counter[str] = Counter()
         self.stop_event = asyncio.Event()
 
     # ---------- Kafka output ----------
 
     def _on_delivery(self, error, message) -> None:
+        """Called once per message: Kafka confirmed it, or the client gave up on it."""
         if error is not None:
             self.stats["kafka_errors"] += 1
-            self.log.warning("Kafka delivery failed for topic %s: %s", message.topic(), error)
+            self.failed_in_a_row += 1
+            if self.failed_in_a_row == 1:   # the rest are only counted, not logged one by one
+                self.log.warning("Kafka delivery failed for topic %s: %s", message.topic(), error)
+            return
+        if self.failed_in_a_row:
+            self.log.info("Kafka delivery works again, %d messages were lost", self.failed_in_a_row)
+            self.failed_in_a_row = 0
+        self.last_progress = time.monotonic()
+        self.stats[message.topic()] += 1
+
+    def check_kafka(self) -> None:
+        """Raises KafkaStalledError if messages are waiting and none was delivered for too long."""
+        if len(self.kafka) == 0:
+            self.last_progress = time.monotonic()   # nothing is waiting: a quiet stream is fine
+            return
+        waited = time.monotonic() - self.last_progress
+        if waited > self.stall_seconds:
+            raise KafkaStalledError(
+                f"Kafka confirmed no message for {waited:.0f} s, {len(self.kafka)} are waiting"
+            )
+
+    async def watch_kafka(self) -> None:
+        while True:
+            await asyncio.sleep(KAFKA_CHECK_SECONDS)
+            self.kafka.poll(0)      # runs the delivery callbacks also when the stream is quiet
+            self.check_kafka()
 
     def send_event(self, event: dict, received_at: str) -> None:
         """Sends one Alpaca event to the topic for its type. The payload is not changed."""
@@ -125,8 +164,8 @@ class AlpacaKafkaProducer:
             except BufferError:
                 # Local queue is full (e.g. Kafka is restarting): wait for deliveries, then retry.
                 self.kafka.poll(0.5)
+                self.check_kafka()
         self.kafka.poll(0)
-        self.stats[topic] += 1
 
     # ---------- Alpaca protocol ----------
 
@@ -201,30 +240,39 @@ class AlpacaKafkaProducer:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, self.stop_event.set)
         stats_task = asyncio.create_task(self.log_stats())
+        watchdog_task = asyncio.create_task(self.watch_kafka())
         self.attempt = 0
         try:
             while not self.stop_event.is_set():
                 session_task = asyncio.create_task(self.session())
                 stop_task = asyncio.create_task(self.stop_event.wait())
                 done, _ = await asyncio.wait(
-                    {session_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+                    {session_task, stop_task, watchdog_task}, return_when=asyncio.FIRST_COMPLETED
                 )
                 if stop_task in done:
                     session_task.cancel()
                     break
                 stop_task.cancel()
+                if watchdog_task in done:
+                    session_task.cancel()
+                    watchdog_task.result()  # raises the error that stopped the watchdog
                 delay = self.retry_delay(session_task.exception())
                 self.log.info("Reconnecting in %s s", delay)
                 await asyncio.sleep(delay)
         finally:
             stats_task.cancel()
+            watchdog_task.cancel()
             self.log.info("Stopping: flushing pending Kafka messages")
-            self.kafka.flush(10)
+            undelivered = self.kafka.flush(10)
+            if undelivered:
+                self.log.warning("%d messages were not delivered to Kafka", undelivered)
 
     def retry_delay(self, error: BaseException | None) -> int:
         """Decides how long to wait after a session ended; re-raises fatal errors."""
         if isinstance(error, FatalStreamError):
             self.log.error("%s. Not retrying: check the keys and the plan.", error)
+            raise error
+        if isinstance(error, KafkaStalledError):
             raise error
         if isinstance(error, AlpacaStreamError) and error.code == CONNECTION_LIMIT_CODE:
             self.log.warning(
@@ -246,4 +294,7 @@ def run(producer: AlpacaKafkaProducer) -> None:
     try:
         asyncio.run(producer.run_forever())
     except FatalStreamError:
+        sys.exit(1)
+    except KafkaStalledError as error:
+        producer.log.error("%s. Exiting so that Docker restarts the producer.", error)
         sys.exit(1)
