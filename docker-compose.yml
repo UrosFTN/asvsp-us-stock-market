@@ -33,7 +33,7 @@ services:
   namenode:
     <<: *restart
     build: ./hadoop
-    image: asvsp-hadoop:3.5.0
+    image: asvsp-usm-hadoop:3.5.0
     container_name: namenode
     hostname: namenode
     command: ["hdfs", "namenode"]
@@ -46,14 +46,15 @@ services:
       - "9870:9870"   # HDFS web UI
     mem_limit: 512m
     healthcheck:
-      test: ["CMD-SHELL", "nc -z localhost 9870 && nc -z localhost 9000"]
+      # RPC binds to the fs.defaultFS address (namenode:9000), not to localhost.
+      test: ["CMD-SHELL", "nc -z localhost 9870 && nc -z namenode 9000"]
       interval: 10s
       timeout: 5s
       retries: 30
 
   datanode:
     <<: *restart
-    image: asvsp-hadoop:3.5.0
+    image: asvsp-usm-hadoop:3.5.0
     container_name: datanode
     hostname: datanode
     command: ["hdfs", "datanode"]
@@ -73,7 +74,7 @@ services:
 
   # Creates the zone directories once; exits when done.
   hdfs-init:
-    image: asvsp-hadoop:3.5.0
+    image: asvsp-usm-hadoop:3.5.0
     container_name: hdfs-init
     entrypoint: ["/bin/bash", "-c"]
     command:
@@ -140,7 +141,7 @@ services:
   hive-metastore:
     <<: *restart
     build: ./hive
-    image: asvsp-hive:4.2.1
+    image: asvsp-usm-hive:4.2.1
     container_name: hive-metastore
     hostname: hive-metastore
     environment:
@@ -173,7 +174,7 @@ services:
   spark-master:
     <<: *restart
     build: ./spark
-    image: asvsp-spark:4.2.0
+    image: asvsp-usm-spark:4.2.0
     container_name: spark-master
     hostname: spark-master
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
@@ -193,7 +194,7 @@ services:
   # One worker runs the executors of both the batch transformer and the stream processing.
   spark-worker:
     <<: *restart
-    image: asvsp-spark:4.2.0
+    image: asvsp-usm-spark:4.2.0
     container_name: spark-worker
     hostname: spark-worker
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
@@ -217,7 +218,7 @@ services:
   airflow:
     <<: *restart
     build: ./airflow
-    image: asvsp-airflow:3.3.2
+    image: asvsp-usm-airflow:3.3.2
     container_name: airflow
     hostname: airflow
     command: standalone
@@ -282,7 +283,7 @@ services:
   kafka:
     <<: *restart
     build: ./kafka
-    image: asvsp-kafka:4.1.1
+    image: asvsp-usm-kafka:4.1.1
     container_name: kafka
     hostname: kafka
     profiles: ["stream", "replay", "debug"]
@@ -312,7 +313,7 @@ services:
 
   # Creates the topics trades, quotes, bars and news; exits when done.
   kafka-init:
-    image: asvsp-kafka:4.1.1
+    image: asvsp-usm-kafka:4.1.1
     container_name: kafka-init
     profiles: ["stream", "replay", "debug"]
     entrypoint: ["/bin/bash", "/create-topics.sh"]
@@ -328,7 +329,7 @@ services:
   producer-prices:
     <<: *restart
     build: ./ingestion
-    image: asvsp-ingestion:latest
+    image: asvsp-usm-ingestion:latest
     container_name: producer-prices
     profiles: ["stream"]
     command: ["python", "producer_prices.py"]
@@ -344,7 +345,7 @@ services:
 
   producer-news:
     <<: *restart
-    image: asvsp-ingestion:latest
+    image: asvsp-usm-ingestion:latest
     container_name: producer-news
     profiles: ["stream"]
     command: ["python", "producer_news.py"]
@@ -359,7 +360,7 @@ services:
         condition: service_completed_successfully
 
   replayer:
-    image: asvsp-ingestion:latest
+    image: asvsp-usm-ingestion:latest
     build: ./ingestion
     container_name: replayer
     profiles: ["replay"]

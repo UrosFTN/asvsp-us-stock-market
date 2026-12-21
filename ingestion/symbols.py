@@ -1,4 +1,6 @@
-"""Watchlist of the 30 symbols streamed from Alpaca (free plan limit: 30 symbols).
+"""Watchlist of the 30 symbols streamed from Alpaca.
+
+Free plan limit: 30 symbols for trades and quotes together (bars are not counted).
 
 24 stocks in 6 sectors plus the 6 sector ETFs. The ETF is the sector reference
 for stream processor 4 (a stock moves while its sector stays flat).

@@ -3,8 +3,11 @@
 FROM apache/airflow:3.3.2-python3.10
 
 USER root
+# build-essential and libkrb5-dev: the HDFS provider depends on hdfs[kerberos] -> gssapi,
+# which has no prebuilt wheel and is compiled during pip install.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openjdk-17-jre-headless curl \
+       build-essential libkrb5-dev \
     && rm -rf /var/lib/apt/lists/*
 ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 

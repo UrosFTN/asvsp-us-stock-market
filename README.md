@@ -5,7 +5,7 @@ Course project for *Arhitektura sistema velikih skupova podataka* (FTN Novi Sad)
 One system, two views of the US stock market:
 
 - **Batch (Robert, dividend investor):** daily prices, dividends and splits for 9,000+ tickers since 1962, used for ten questions about dividend reliability, crises, total return and sectors.
-- **Stream (Sarah, market surveillance):** live trades, quotes, bars and news from Alpaca for 30 symbols, checked against each stock's own history by five stream processors.
+- **Stream (Sarah, market surveillance):** live quotes, minute bars and news from Alpaca for 30 symbols, checked against each stock's own history by five stream processors.
 
 The architecture follows the medallion pattern (raw → transformation → curated) and runs fully in Docker on one laptop with 8 GB of RAM.
 
@@ -70,7 +70,9 @@ Stop everything with `./scripts/down.sh` (add `--volumes` for a full reset).
 3. **Kafka UI:** topics `trades`, `quotes`, `bars`, `news` and their messages.
 4. **Metabase:** first login creates an admin user; add the database *PostgreSQL*, host `citus`, port `5432`, database `curated`, user `citus`.
 
-The free Alpaca plan allows **one connection per stream**. If another client (for example the cloud recorder) is connected, the producers log `Connection limit reached (406)` and retry every 60 s.
+The free Alpaca plan allows at most 30 symbols for trades and quotes together (bars are not counted), so the price producer subscribes to quotes and minute bars for all 30 symbols and leaves trades out. The `trades` topic stays for replays and a paid plan.
+
+The free Alpaca plan also allows **one connection per stream**. If another client (for example the cloud recorder) is connected, the producers log `Connection limit reached (406)` and retry every 60 s.
 
 ## Repository layout
 

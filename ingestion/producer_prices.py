@@ -1,8 +1,13 @@
-"""Price producer: Alpaca market data stream -> Kafka topics trades, quotes, bars.
+"""Price producer: Alpaca market data stream -> Kafka topics quotes and bars.
 
-One WebSocket connection carries three event types for the 30 watchlist symbols.
-Trade corrections (c) and cancellations (x) go to the trades topic, next to the
-trades they refer to.
+One WebSocket connection carries quotes and minute bars for the 30 watchlist symbols.
+
+The free plan allows at most 30 symbols for trades and quotes together; bars are not
+counted (checked against the live IEX endpoint, which answers 405 otherwise). Quotes
+are needed for the spread processor (5), and minute bars, which Alpaca builds from the
+same IEX trades, cover price and volume for processors 1-4. So trades are not
+subscribed. Their routing stays, so adding trades back (e.g. on a paid plan) is a
+one-line change in build_subscription.
 """
 import os
 
@@ -22,7 +27,7 @@ ROUTING = {
 
 
 def build_subscription(symbols: list[str]) -> dict:
-    return {"action": "subscribe", "trades": symbols, "quotes": symbols, "bars": symbols}
+    return {"action": "subscribe", "quotes": symbols, "bars": symbols}
 
 
 def main() -> None:

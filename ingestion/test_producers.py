@@ -115,6 +115,15 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(len(symbols), 30)
         self.assertEqual(len(set(symbols)), 30)
 
+    def test_price_subscription_fits_the_free_plan(self):
+        # Free plan: trades + quotes together at most 30 symbols; bars are not counted
+        # (checked against the live IEX endpoint, which answers 405 otherwise).
+        subscription = producer_prices.build_subscription(watchlist())
+        counted = len(subscription.get("trades", [])) + len(subscription.get("quotes", []))
+        self.assertLessEqual(counted, 30)
+        self.assertEqual(len(subscription["quotes"]), 30)   # processor 5: spread
+        self.assertEqual(len(subscription["bars"]), 30)     # processors 1-4: minute bars
+
     def test_replay_time_shift_keeps_gaps(self):
         first = datetime(2027, 1, 12, 15, 0, 0)
         start = datetime(2027, 1, 25, 10, 0, 0)

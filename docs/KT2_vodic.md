@@ -20,7 +20,7 @@ Redosled prikaza (oko 5 minuta):
 3. **Spark** (localhost:8000): jedan worker, 3 jezgra, 1,5 GB.
 4. **Airflow** (localhost:8080): DAG `batch_pipeline` pokazuje redosled preuzimanje → raw → transformacije → curated → obrada toka. DAG `platform_check` se pokreće i proverava da se servisi međusobno vide.
 5. **Kafka UI** (localhost:8092): teme `trades`, `quotes`, `bars`, `news`.
-6. **Logovi producera**: `docker compose logs producer-prices`. Vide se `connected`, `authenticated` i `Active subscription: trades=30 symbols...`.
+6. **Logovi producera**: `docker compose logs producer-prices`. Vide se `connected`, `authenticated` i `Active subscription: quotes=30 symbols, bars=30 symbols`, a zatim svakih 60 s broj poruka po temi.
 7. **Metabase** (localhost:3000) i **Citus**: šema `curated` sa tabelama `dim_ticker`, `dim_date`, `dim_inflation`, `fact_alert`.
 
 Asistent je tražio pokretanje **bez učitavanja i obrade podataka**. `platform_check` ne čita podatke projekta, a `batch_pipeline` samo ispisuje šta će raditi. Ako je berza otvorena, produceri će zaista upisivati poruke u Kafku. To je prijem toka, a ne obrada.
@@ -39,7 +39,7 @@ Asistent je tražio pokretanje **bez učitavanja i obrade podataka**. `platform_
 | `spark-worker` | izvršava zadatke i paketne i tokovske obrade | jedan alat za oba režima (G1.3); fiksni resursi (G4.2) |
 | `kafka` | bafer poruka iz toka, teme po tipu događaja | dva toka (G2.3); propuštene poruke se ne mogu tražiti ponovo (G2.6, G4.1) |
 | `kafka-init` | jednom napravi 4 teme i završi | teme sa retencijom 24 h i ključem tickera |
-| `producer-prices` | Alpaca tok cena → teme `trades`, `quotes`, `bars` | jedna konekcija po endpointu (G2.6) |
+| `producer-prices` | Alpaca tok cena → teme `quotes`, `bars` (`trades` ostaje za replay) | jedna konekcija po endpointu (G2.6) |
 | `producer-news` | Alpaca tok vesti → tema `news` | druga, odvojena konekcija |
 | `replayer` | (KT3) pušta arhivu iz HDFS-a nazad u Kafku | odbrana van radnog vremena berze (G4.2) |
 | `airflow` | pokreće korake redom, ručno ili po rasporedu | automatizovano učitavanje i orkestracija (specifikacija, G2.4) |
@@ -83,7 +83,7 @@ Kako se memorija štedi:
 
 1. **connect**: otvara WebSocket, čeka `{"T":"success","msg":"connected"}`.
 2. **auth**: šalje ključeve, čeka `authenticated`. Greška 402 (pogrešni ključevi) je fatalna i kontejner staje.
-3. **subscribe**: šalje listu od 30 simbola za trades, quotes i bars.
+3. **subscribe**: šalje listu od 30 simbola za quotes i bars. Besplatni plan dozvoljava najviše 30 simbola za trades i quotes zajedno (bars se ne broje), pa transakcije nisu pretplaćene.
 4. **petlja**: Alpaca šalje JSON niz događaja. Svaki događaj ide u svoju temu po polju `T` (`ROUTING` u `producer_prices.py`). Ključ poruke je ticker, pa svi događaji jedne akcije idu u istu particiju i zadržavaju redosled.
 5. **zaglavlja**: `source=live` (replayer će slati `source=replay`) i `received_at` (vreme prijema, za merenje kašnjenja).
 6. **ponovno povezivanje**: čeka 1, 2, 4… do 60 s. Kod greške 406 (konekcija je zauzeta) čeka 60 s i piše jasnu poruku.
@@ -102,5 +102,7 @@ Sadržaj događaja se ne menja: producer samo raspoređuje poruke.
 **Zašto nema HiveServer2?** Upite izvršava Spark preko metastore-a. HiveServer2 bi trošio oko 0,5–1 GB. Odluka se lako vraća dodavanjem jednog kontejnera.
 
 **Šta ako berza ne radi?** Produceri se povežu i pretplate, ali poruke ne stižu. Za prikaz se u `.env` postavi `ALPACA_PRICES_FEED=test`, pa stiže test tok sa simbolom `FAKEPACA`. U KT3 tu ulogu preuzima replayer.
+
+**Zašto nema toka transakcija?** Besplatni Alpaca plan dozvoljava najviše 30 simbola za trades i quotes zajedno. Proba na IEX endpointu je to potvrdila: 30 + 30 vraća grešku 405, a bars se ne broje. Procesoru 5 (spread) trebaju kotacije. Procesorima 1–4 trebaju cena i volumen po minutu, a to daju minutni barovi koje Alpaca pravi iz istih IEX transakcija. Gubi se rezolucija ispod minuta, pa upozorenje kasni do 1 min, što odgovara osvežavanju table (G3.3). Na plaćenom planu transakcije se vraćaju izmenom jedne linije u `build_subscription`.
 
 **Gde je obrada podataka?** Nije deo KT2. Kostur toka rada je u DAG-u `batch_pipeline`, a implementacija ide u KT3.
