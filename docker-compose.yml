@@ -1,0 +1,392 @@
+# Big Data Analytics of the US Stock Market: all components of the architecture.
+#
+# Profiles (see scripts/up.sh):
+#   no profile  -> base platform, enough for the batch path (HDFS, Spark, Hive metastore,
+#                  metadata PostgreSQL, Citus, Airflow, Metabase)
+#   stream      -> Kafka and the two Alpaca producers
+#   replay      -> Kafka and the replayer
+#   debug       -> Kafka UI (inspection tool, not part of the architecture diagram)
+#
+# Every service has a memory limit: the whole system must fit into 8 GB of RAM (G1.4).
+
+name: asvsp
+
+x-restart: &restart
+  restart: unless-stopped
+
+networks:
+  default:
+    name: asvsp
+
+volumes:
+  hdfs-namenode:
+  hdfs-datanode:
+  postgres-data:
+  citus-data:
+  kafka-data:
+  airflow-logs:
+
+services:
+
+  # ---------------------------------------------------------------- data lake (HDFS)
+
+  namenode:
+    <<: *restart
+    build: ./hadoop
+    image: asvsp-hadoop:3.5.0
+    container_name: namenode
+    hostname: namenode
+    command: ["hdfs", "namenode"]
+    environment:
+      ENSURE_NAMENODE_DIR: /hadoop/dfs/name/current   # formats HDFS on the first start
+      HDFS_NAMENODE_OPTS: "-Xmx384m"
+    volumes:
+      - hdfs-namenode:/hadoop/dfs/name
+    ports:
+      - "9870:9870"   # HDFS web UI
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9870 && nc -z localhost 9000"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  datanode:
+    <<: *restart
+    image: asvsp-hadoop:3.5.0
+    container_name: datanode
+    hostname: datanode
+    command: ["hdfs", "datanode"]
+    environment:
+      HDFS_DATANODE_OPTS: "-Xmx256m"
+    volumes:
+      - hdfs-datanode:/hadoop/dfs/data
+    mem_limit: 512m
+    depends_on:
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9864"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # Creates the zone directories once; exits when done.
+  hdfs-init:
+    image: asvsp-hadoop:3.5.0
+    container_name: hdfs-init
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        until hdfs dfsadmin -safemode get | grep -q 'Safe mode is OFF'; do sleep 3; done
+        hdfs dfs -mkdir -p /raw /raw/stream /transformation /checkpoints /user/hive/warehouse
+        hdfs dfs -chmod -R 777 /raw /transformation /checkpoints /user
+        hdfs dfs -ls /
+    environment:
+      HADOOP_CLIENT_OPTS: "-Xmx256m"
+    mem_limit: 512m
+    restart: "no"
+    depends_on:
+      namenode:
+        condition: service_healthy
+      datanode:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------- metadata and curated zone
+
+  # One PostgreSQL server for platform metadata: airflow, metastore, metabase databases.
+  postgres:
+    <<: *restart
+    image: postgres:17.7
+    container_name: postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:-airflow}
+      HIVE_DB_PASSWORD: ${HIVE_DB_PASSWORD:-hive}
+      METABASE_DB_PASSWORD: ${METABASE_DB_PASSWORD:-metabase}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  # Curated zone: PostgreSQL with the Citus extension, single node, star schema.
+  citus:
+    <<: *restart
+    image: citusdata/citus:postgres_17
+    container_name: citus
+    environment:
+      POSTGRES_USER: citus
+      POSTGRES_PASSWORD: ${CITUS_PASSWORD:-citus}
+      POSTGRES_DB: curated
+    volumes:
+      - citus-data:/var/lib/postgresql/data
+      - ./citus/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5433:5432"   # for ad hoc SQL clients on the host
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U citus -d curated"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  hive-metastore:
+    <<: *restart
+    build: ./hive
+    image: asvsp-hive:4.2.1
+    container_name: hive-metastore
+    hostname: hive-metastore
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+      HIVE_CUSTOM_CONF_DIR: /hive_custom_conf
+      SERVICE_OPTS: >-
+        -Xmx384m
+        -Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver
+        -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://postgres:5432/metastore
+        -Djavax.jdo.option.ConnectionUserName=hive
+        -Djavax.jdo.option.ConnectionPassword=${HIVE_DB_PASSWORD:-hive}
+    volumes:
+      - ./hive/config:/hive_custom_conf:ro
+    mem_limit: 768m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/9083'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # ---------------------------------------------------------------- processing (Spark)
+
+  spark-master:
+    <<: *restart
+    build: ./spark
+    image: asvsp-spark:4.2.0
+    container_name: spark-master
+    hostname: spark-master
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
+    environment:
+      SPARK_DAEMON_MEMORY: 256m
+    volumes:
+      - ./spark/jobs:/opt/jobs:ro
+    ports:
+      - "8000:8080"   # Spark master web UI (8080 is taken by Airflow)
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8080/ > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # One worker runs the executors of both the batch transformer and the stream processing.
+  spark-worker:
+    <<: *restart
+    image: asvsp-spark:4.2.0
+    container_name: spark-worker
+    hostname: spark-worker
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
+    environment:
+      SPARK_DAEMON_MEMORY: 256m
+      SPARK_WORKER_MEMORY: 1536m   # memory the worker can give to executors
+      SPARK_WORKER_CORES: "3"      # one core of the laptop stays free for the rest
+    volumes:
+      - ./spark/jobs:/opt/jobs:ro
+    ports:
+      - "8001:8081"   # Spark worker web UI
+    mem_limit: 2g
+    depends_on:
+      spark-master:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------- orchestration and dashboard
+
+  # Airflow standalone: api-server, scheduler, dag-processor and triggerer in one container,
+  # with LocalExecutor. The Spark driver of jobs submitted from Airflow also runs here.
+  airflow:
+    <<: *restart
+    build: ./airflow
+    image: asvsp-airflow:3.3.2
+    container_name: airflow
+    hostname: airflow
+    command: standalone
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@postgres:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      AIRFLOW__CORE__AUTH_MANAGER: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"   # local only, no login screen
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://localhost:8080/execution/
+      AIRFLOW__CORE__PARALLELISM: "4"
+      # Connections are defined here instead of in the UI.
+      AIRFLOW_CONN_SPARK_DEFAULT: '{"conn_type": "spark", "host": "spark://spark-master", "port": 7077}'
+      AIRFLOW_CONN_WEBHDFS_DEFAULT: '{"conn_type": "webhdfs", "host": "namenode", "port": 9870, "login": "hadoop"}'
+      AIRFLOW_CONN_CITUS: '{"conn_type": "postgres", "host": "citus", "port": 5432, "login": "citus", "password": "${CITUS_PASSWORD:-citus}", "schema": "curated"}'
+      KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./spark/jobs:/opt/airflow/jobs:ro
+      - airflow-logs:/opt/airflow/logs
+    ports:
+      - "8080:8080"   # Airflow web UI
+    mem_limit: 1536m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+
+  metabase:
+    <<: *restart
+    image: metabase/metabase:v0.65.2.2
+    container_name: metabase
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: postgres
+      MB_DB_PORT: 5432
+      MB_DB_DBNAME: metabase
+      MB_DB_USER: metabase
+      MB_DB_PASS: ${METABASE_DB_PASSWORD:-metabase}
+      JAVA_OPTS: "-Xmx768m"
+    ports:
+      - "3000:3000"   # Metabase web UI
+    mem_limit: 1g
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+
+  # ---------------------------------------------------------------- stream ingestion
+
+  kafka:
+    <<: *restart
+    build: ./kafka
+    image: asvsp-kafka:4.1.1
+    container_name: kafka
+    hostname: kafka
+    profiles: ["stream", "replay", "debug"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,PLAINTEXT_HOST://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"   # topics are created by kafka-init
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk   # fixed KRaft cluster id (22-char base64 UUID)
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    ports:
+      - "29092:29092"   # for clients on the host
+    mem_limit: 768m
+
+  # Creates the topics trades, quotes, bars and news; exits when done.
+  kafka-init:
+    image: asvsp-kafka:4.1.1
+    container_name: kafka-init
+    profiles: ["stream", "replay", "debug"]
+    entrypoint: ["/bin/bash", "/create-topics.sh"]
+    environment:
+      KAFKA_HEAP_OPTS: "-Xmx256m"
+    volumes:
+      - ./kafka/create-topics.sh:/create-topics.sh:ro
+    mem_limit: 384m
+    restart: "no"
+    depends_on:
+      - kafka
+
+  producer-prices:
+    <<: *restart
+    build: ./ingestion
+    image: asvsp-ingestion:latest
+    container_name: producer-prices
+    profiles: ["stream"]
+    command: ["python", "producer_prices.py"]
+    environment:
+      APCA_API_KEY_ID: ${APCA_API_KEY_ID:-}
+      APCA_API_SECRET_KEY: ${APCA_API_SECRET_KEY:-}
+      ALPACA_PRICES_FEED: ${ALPACA_PRICES_FEED:-iex}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    mem_limit: 128m
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
+  producer-news:
+    <<: *restart
+    image: asvsp-ingestion:latest
+    container_name: producer-news
+    profiles: ["stream"]
+    command: ["python", "producer_news.py"]
+    environment:
+      APCA_API_KEY_ID: ${APCA_API_KEY_ID:-}
+      APCA_API_SECRET_KEY: ${APCA_API_SECRET_KEY:-}
+      NEWS_SUBSCRIPTION: "*"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    mem_limit: 128m
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
+  replayer:
+    image: asvsp-ingestion:latest
+    build: ./ingestion
+    container_name: replayer
+    profiles: ["replay"]
+    command: ["python", "replayer.py"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REPLAY_DATE: ${REPLAY_DATE:-}
+      REPLAY_SPEED: ${REPLAY_SPEED:-1}
+    mem_limit: 256m
+    restart: "no"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------- debug tools
+
+  kafka-ui:
+    <<: *restart
+    image: provectuslabs/kafka-ui:v0.7.2
+    container_name: kafka-ui
+    profiles: ["debug"]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: asvsp
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      JAVA_OPTS: "-Xmx256m"
+    ports:
+      - "8092:8080"   # Kafka UI
+    mem_limit: 384m
+    depends_on:
+      - kafka

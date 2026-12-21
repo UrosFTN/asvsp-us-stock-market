@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<configuration>
+  <!-- Address of the NameNode; every HDFS client uses it. -->
+  <property><name>fs.defaultFS</name><value>hdfs://namenode:9000</value></property>
+  <!-- User shown for requests from the web UI. -->
+  <property><name>hadoop.http.staticuser.user</name><value>hadoop</value></property>
+</configuration>

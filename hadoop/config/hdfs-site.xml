@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<configuration>
+  <!-- One DataNode on one laptop, so each block is stored once (G1.1, G1.4). -->
+  <property><name>dfs.replication</name><value>1</value></property>
+  <property><name>dfs.namenode.name.dir</name><value>file:///hadoop/dfs/name</value></property>
+  <property><name>dfs.datanode.data.dir</name><value>file:///hadoop/dfs/data</value></property>
+  <!-- WebHDFS is used by Airflow to upload files into the raw zone. -->
+  <property><name>dfs.webhdfs.enabled</name><value>true</value></property>
+  <!-- Single-user local setup: HDFS permission checks are disabled. -->
+  <property><name>dfs.permissions.enabled</name><value>false</value></property>
+  <property><name>dfs.namenode.datanode.registration.ip-hostname-check</name><value>false</value></property>
+</configuration>
