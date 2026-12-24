@@ -1,0 +1,68 @@
+# Stream ingestion: Kafka broker, topic creation and Kafka UI (debug tool).
+# Included by ../docker-compose.yml; start it with scripts/cluster_up.sh.
+
+volumes:
+  kafka-data:
+
+services:
+
+  kafka:
+    restart: unless-stopped
+    build: .
+    image: asvsp-usm-kafka:4.1.1
+    container_name: kafka
+    hostname: kafka
+    profiles: ["stream", "replay", "debug"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,PLAINTEXT_HOST://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"   # topics are created by kafka-init
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk   # fixed KRaft cluster id (22-char base64 UUID)
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    ports:
+      - "29092:29092"   # for clients on the host
+    mem_limit: 768m
+
+  # Creates the topics trades, quotes, bars and news; exits when done.
+  kafka-init:
+    image: asvsp-usm-kafka:4.1.1
+    container_name: kafka-init
+    profiles: ["stream", "replay", "debug"]
+    entrypoint: ["/bin/bash", "/create-topics.sh"]
+    environment:
+      KAFKA_HEAP_OPTS: "-Xmx256m"
+    volumes:
+      - ./create-topics.sh:/create-topics.sh:ro
+    mem_limit: 384m
+    restart: "no"
+    depends_on:
+      - kafka
+
+  kafka-ui:
+    restart: unless-stopped
+    image: provectuslabs/kafka-ui:v0.7.2
+    container_name: kafka-ui
+    profiles: ["debug"]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: asvsp
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      JAVA_OPTS: "-Xmx256m"
+    ports:
+      - "8092:8080"   # Kafka UI
+    mem_limit: 384m
+    depends_on:
+      - kafka

@@ -1,0 +1,28 @@
+# Curated zone: PostgreSQL with the Citus extension.
+# Included by ../docker-compose.yml; start it with scripts/cluster_up.sh.
+
+volumes:
+  citus-data:
+
+services:
+
+  # Curated zone: PostgreSQL with the Citus extension, single node, star schema.
+  citus:
+    restart: unless-stopped
+    image: citusdata/citus:postgres_17
+    container_name: citus
+    environment:
+      POSTGRES_USER: citus
+      POSTGRES_PASSWORD: ${CITUS_PASSWORD:-citus}
+      POSTGRES_DB: curated
+    volumes:
+      - citus-data:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5433:5432"   # for ad hoc SQL clients on the host
+    mem_limit: 384m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U citus -d curated"]
+      interval: 5s
+      timeout: 3s
+      retries: 30

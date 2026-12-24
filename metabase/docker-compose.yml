@@ -1,0 +1,29 @@
+# Dashboard: Metabase.
+# Included by ../docker-compose.yml; start it with scripts/cluster_up.sh.
+
+services:
+
+  metabase:
+    restart: unless-stopped
+    image: metabase/metabase:v0.65.2.2
+    container_name: metabase
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_HOST: postgres
+      MB_DB_PORT: 5432
+      MB_DB_DBNAME: metabase
+      MB_DB_USER: metabase
+      MB_DB_PASS: ${METABASE_DB_PASSWORD:-metabase}
+      JAVA_OPTS: "-Xmx768m"
+    ports:
+      - "3000:3000"   # Metabase web UI
+    mem_limit: 1g
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 90s

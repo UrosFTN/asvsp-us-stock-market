@@ -1,7 +1,7 @@
 #!/bin/bash
 # Stops all containers of every profile.
 #
-# Usage: ./scripts/down.sh [--volumes]
+# Usage: ./scripts/cluster_down.sh [--volumes]
 #   --volumes   also deletes the data volumes (HDFS, databases, Kafka): a full reset
 set -euo pipefail
 

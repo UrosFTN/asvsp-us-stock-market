@@ -6,12 +6,12 @@ Ovaj dokument je pomoćni materijal za odbranu KT2. Oznake G1.1–G4.5 su odgovo
 
 ```bash
 cp .env.example .env              # samo prvi put; upisati Alpaca ključeve
-./scripts/up.sh all               # podiže sve, uključujući Kafka UI
+./scripts/cluster_up.sh all       # podiže sve, uključujući Kafka UI
 docker compose ps                 # svi servisi "running" / "healthy"
 docker stats --no-stream          # potrošnja memorije po kontejneru
 ```
 
-Prvo pokretanje gradi slike i traje nekoliko minuta, pa slike treba izgraditi **pre** odbrane (`./scripts/up.sh all` kod kuće). Na odbrani se tada pokreću za oko minut.
+Prvo pokretanje gradi slike i traje nekoliko minuta, pa slike treba izgraditi **pre** odbrane (`./scripts/cluster_up.sh all` kod kuće). Na odbrani se tada pokreću za oko minut.
 
 Redosled prikaza (oko 5 minuta):
 
@@ -75,7 +75,7 @@ Kako se memorija štedi:
 - Kafka u KRaft modu, bez ZooKeeper-a;
 - Airflow u jednom kontejneru (standalone) umesto 7–8 u Celery režimu;
 - jedan PostgreSQL za metapodatke tri alata;
-- profili: `./scripts/up.sh batch` ne pokreće Kafku ni producere.
+- profili: `./scripts/cluster_up.sh batch` ne pokreće Kafku ni producere.
 
 ## 4. Kako radi producer (ukratko, za objašnjavanje koda)
 

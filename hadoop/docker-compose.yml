@@ -1,0 +1,72 @@
+# Data lake: HDFS NameNode and DataNode, plus the one-off creation of the zone directories.
+# Included by ../docker-compose.yml; start it with scripts/cluster_up.sh.
+
+volumes:
+  hdfs-namenode:
+  hdfs-datanode:
+
+services:
+
+  namenode:
+    restart: unless-stopped
+    build: .
+    image: asvsp-usm-hadoop:3.5.0
+    container_name: namenode
+    hostname: namenode
+    command: ["hdfs", "namenode"]
+    environment:
+      ENSURE_NAMENODE_DIR: /hadoop/dfs/name/current   # formats HDFS on the first start
+      HDFS_NAMENODE_OPTS: "-Xmx384m"
+    volumes:
+      - hdfs-namenode:/hadoop/dfs/name
+    ports:
+      - "9870:9870"   # HDFS web UI
+    mem_limit: 512m
+    healthcheck:
+      # RPC binds to the fs.defaultFS address (namenode:9000), not to localhost.
+      test: ["CMD-SHELL", "nc -z localhost 9870 && nc -z namenode 9000"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  datanode:
+    restart: unless-stopped
+    image: asvsp-usm-hadoop:3.5.0
+    container_name: datanode
+    hostname: datanode
+    command: ["hdfs", "datanode"]
+    environment:
+      HDFS_DATANODE_OPTS: "-Xmx256m"
+    volumes:
+      - hdfs-datanode:/hadoop/dfs/data
+    mem_limit: 512m
+    depends_on:
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9864"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # Creates the zone directories once; exits when done.
+  hdfs-init:
+    image: asvsp-usm-hadoop:3.5.0
+    container_name: hdfs-init
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        until hdfs dfsadmin -safemode get | grep -q 'Safe mode is OFF'; do sleep 3; done
+        hdfs dfs -mkdir -p /raw /raw/stream /transformation /checkpoints /user/hive/warehouse
+        hdfs dfs -chmod -R 777 /raw /transformation /checkpoints /user
+        hdfs dfs -ls /
+    environment:
+      HADOOP_CLIENT_OPTS: "-Xmx256m"
+    mem_limit: 512m
+    restart: "no"
+    depends_on:
+      namenode:
+        condition: service_healthy
+      datanode:
+        condition: service_healthy

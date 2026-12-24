@@ -1,7 +1,7 @@
 #!/bin/bash
 # Starts the architecture, or one part of it, with Docker Compose profiles.
 #
-# Usage: ./scripts/up.sh [batch|stream|replay|all]
+# Usage: ./scripts/cluster_up.sh [batch|stream|replay|all]
 #   batch   base platform: HDFS, Spark, Hive metastore, PostgreSQL, Citus, Airflow, Metabase
 #   stream  batch + Kafka + both Alpaca producers
 #   replay  batch + Kafka + replayer (instead of the live producers)

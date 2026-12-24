@@ -1,0 +1,35 @@
+# Hive metastore: table metadata for the files in HDFS.
+# Included by ../docker-compose.yml; start it with scripts/cluster_up.sh.
+
+services:
+
+  hive-metastore:
+    restart: unless-stopped
+    build: .
+    image: asvsp-usm-hive:4.2.1
+    container_name: hive-metastore
+    hostname: hive-metastore
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+      HIVE_CUSTOM_CONF_DIR: /hive_custom_conf
+      SERVICE_OPTS: >-
+        -Xmx384m
+        -Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver
+        -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://postgres:5432/metastore
+        -Djavax.jdo.option.ConnectionUserName=hive
+        -Djavax.jdo.option.ConnectionPassword=${HIVE_DB_PASSWORD:-hive}
+    volumes:
+      - ./config:/hive_custom_conf:ro
+    mem_limit: 768m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/9083'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s

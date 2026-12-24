@@ -1,0 +1,44 @@
+# Processing: Spark master and worker.
+# Included by ../docker-compose.yml; start it with scripts/cluster_up.sh.
+
+services:
+
+  spark-master:
+    restart: unless-stopped
+    build: .
+    image: asvsp-usm-spark:4.2.0
+    container_name: spark-master
+    hostname: spark-master
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
+    environment:
+      SPARK_DAEMON_MEMORY: 256m
+    volumes:
+      - ./jobs:/opt/jobs:ro
+    ports:
+      - "8000:8080"   # Spark master web UI (8080 is taken by Airflow)
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://localhost:8080/ > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # One worker runs the executors of both the batch transformer and the stream processing.
+  spark-worker:
+    restart: unless-stopped
+    image: asvsp-usm-spark:4.2.0
+    container_name: spark-worker
+    hostname: spark-worker
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
+    environment:
+      SPARK_DAEMON_MEMORY: 256m
+      SPARK_WORKER_MEMORY: 1536m   # memory the worker can give to executors
+      SPARK_WORKER_CORES: "3"      # one core of the laptop stays free for the rest
+    volumes:
+      - ./jobs:/opt/jobs:ro
+    ports:
+      - "8001:8081"   # Spark worker web UI
+    mem_limit: 2g
+    depends_on:
+      spark-master:
+        condition: service_healthy

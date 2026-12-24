@@ -1,0 +1,53 @@
+# Stream ingestion: Alpaca producers and the replayer.
+# Included by ../docker-compose.yml; start it with scripts/cluster_up.sh.
+
+services:
+
+  producer-prices:
+    restart: unless-stopped
+    build: .
+    image: asvsp-usm-ingestion:latest
+    container_name: producer-prices
+    profiles: ["stream"]
+    command: ["python", "producer_prices.py"]
+    environment:
+      APCA_API_KEY_ID: ${APCA_API_KEY_ID:-}
+      APCA_API_SECRET_KEY: ${APCA_API_SECRET_KEY:-}
+      ALPACA_PRICES_FEED: ${ALPACA_PRICES_FEED:-iex}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    mem_limit: 128m
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
+  producer-news:
+    restart: unless-stopped
+    image: asvsp-usm-ingestion:latest
+    container_name: producer-news
+    profiles: ["stream"]
+    command: ["python", "producer_news.py"]
+    environment:
+      APCA_API_KEY_ID: ${APCA_API_KEY_ID:-}
+      APCA_API_SECRET_KEY: ${APCA_API_SECRET_KEY:-}
+      NEWS_SUBSCRIPTION: "*"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    mem_limit: 128m
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+
+  replayer:
+    image: asvsp-usm-ingestion:latest
+    build: .
+    container_name: replayer
+    profiles: ["replay"]
+    command: ["python", "replayer.py"]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REPLAY_DATE: ${REPLAY_DATE:-}
+      REPLAY_SPEED: ${REPLAY_SPEED:-1}
+    mem_limit: 256m
+    restart: "no"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully

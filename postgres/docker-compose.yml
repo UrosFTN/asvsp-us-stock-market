@@ -1,0 +1,28 @@
+# Metadata database of the platform (Airflow, Hive metastore, Metabase).
+# Included by ../docker-compose.yml; start it with scripts/cluster_up.sh.
+
+volumes:
+  postgres-data:
+
+services:
+
+  # One PostgreSQL server for platform metadata: airflow, metastore, metabase databases.
+  postgres:
+    restart: unless-stopped
+    image: postgres:17.7
+    container_name: postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:-airflow}
+      HIVE_DB_PASSWORD: ${HIVE_DB_PASSWORD:-hive}
+      METABASE_DB_PASSWORD: ${METABASE_DB_PASSWORD:-metabase}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 30

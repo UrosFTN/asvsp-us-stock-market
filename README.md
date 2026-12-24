@@ -37,11 +37,11 @@ Python download, the batch loader and the Spark jobs are not separate containers
 
 ```bash
 cp .env.example .env          # then fill in APCA_API_KEY_ID and APCA_API_SECRET_KEY
-./scripts/up.sh all           # first run builds the images (several minutes)
+./scripts/cluster_up.sh all   # first run builds the images (several minutes)
 docker stats --no-stream      # memory use per container
 ```
 
-Modes of `scripts/up.sh`:
+Modes of `scripts/cluster_up.sh`:
 
 | Mode | Starts |
 |---|---|
@@ -50,7 +50,7 @@ Modes of `scripts/up.sh`:
 | `replay` | `batch` + Kafka + replayer |
 | `all` | `stream` + Kafka UI |
 
-Stop everything with `./scripts/down.sh` (add `--volumes` for a full reset).
+Stop everything with `./scripts/cluster_down.sh` (add `--volumes` for a full reset).
 
 ### Web interfaces
 
@@ -77,9 +77,11 @@ The free Alpaca plan also allows **one connection per stream**. If another clien
 ## Repository layout
 
 ```
-docker-compose.yml     all services, memory limits, profiles
-scripts/               up.sh, down.sh
+docker-compose.yml     joins the compose files of all components, shared network
+<component>/docker-compose.yml   services, memory limits and profiles of that component
+scripts/               cluster_up.sh, cluster_down.sh
 hadoop/  hive/  spark/  kafka/  airflow/   image definitions and configuration
+metabase/              compose file only (official image)
 postgres/init/         creates the airflow, metastore and metabase databases
 citus/init/            curated zone star schema (dimensions, alert fact table)
 airflow/dags/          platform_check, batch_pipeline (KT2 skeleton)

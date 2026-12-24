@@ -1,0 +1,47 @@
+# Orchestration: Airflow standalone.
+# Included by ../docker-compose.yml; start it with scripts/cluster_up.sh.
+
+volumes:
+  airflow-logs:
+
+services:
+
+  # Airflow standalone: api-server, scheduler, dag-processor and triggerer in one container,
+  # with LocalExecutor. The Spark driver of jobs submitted from Airflow also runs here.
+  airflow:
+    restart: unless-stopped
+    build: .
+    image: asvsp-usm-airflow:3.3.2
+    container_name: airflow
+    hostname: airflow
+    command: standalone
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@postgres:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      AIRFLOW__CORE__AUTH_MANAGER: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"   # local only, no login screen
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://localhost:8080/execution/
+      AIRFLOW__CORE__PARALLELISM: "4"
+      # Connections are defined here instead of in the UI.
+      AIRFLOW_CONN_SPARK_DEFAULT: '{"conn_type": "spark", "host": "spark://spark-master", "port": 7077}'
+      AIRFLOW_CONN_WEBHDFS_DEFAULT: '{"conn_type": "webhdfs", "host": "namenode", "port": 9870, "login": "hadoop"}'
+      AIRFLOW_CONN_CITUS: '{"conn_type": "postgres", "host": "citus", "port": 5432, "login": "citus", "password": "${CITUS_PASSWORD:-citus}", "schema": "curated"}'
+      KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
+    volumes:
+      - ./dags:/opt/airflow/dags:ro
+      - ../spark/jobs:/opt/airflow/jobs:ro
+      - airflow-logs:/opt/airflow/logs
+    ports:
+      - "8080:8080"   # Airflow web UI
+    mem_limit: 1536m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
