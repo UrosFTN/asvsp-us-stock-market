@@ -104,6 +104,7 @@ Datasets, the stream archive and API keys are never committed.
 ## Open for KT3
 
 - [ ] **Check split adjustment of the batch data:** compare AAPL `Close` on 2020-08-28 and 2020-08-31 (4:1 split). About 500 → 129 means prices are not adjusted; about 125 on both days means they are.
+- [ ] **Decide on MDM (answer G4.4, table `dim_ticker`):** define its purpose better or remove it. If it stays: list which ticker renames, share classes and sectors it covers, who fills it, and which questions use it. If it goes: update G4.4 in `Sesije_Projektovanja` and every place that relies on `dim_ticker` (the `fact_alert` foreign key, stream processor 4, sector questions).
 - [ ] Measure memory with batch and stream running (`docker stats`).
 - [ ] Verify Spark 4.2 against the Hive 4.2 metastore with real tables.
 - [ ] Batch download and load tasks, Spark transformer jobs, ten batch queries.
